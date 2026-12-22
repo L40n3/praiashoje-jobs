@@ -25,8 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      # Versão 1.9.0, a testada em 22/12/2026. Trocar a versão é decisão de quem lê o clima/README.md.
-      IMAGEM: ghcr.io/open-meteo/open-meteo@sha256:21cefce398ff1278df10818c66913846828c41b870bec068f132f9622e5263da
+      # Versão 1.10.1, a testada em 22/12/2026. Trocar a versão é decisão de quem lê o clima/README.md.
+      IMAGEM: ghcr.io/open-meteo/open-meteo@sha256:580d1da37525a0878fc9a9e6188c75a96523f109d1834886ff7d94e6f56b5d54
       # Secret não entra em `if:`; o env do job, sim.
       TEM_UPLOAD: ${{ secrets.CLIMA_UPLOAD_URL != '' }}
     steps:
