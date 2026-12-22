@@ -1,0 +1,75 @@
+name: teste-clima-proprio
+
+# TESTE, só nesta branch: liga o programa oficial do Open-Meteo sem modificação
+# (ghcr.io/open-meteo/open-meteo, AGPL-3.0), que lê os dados abertos da Amazon
+# (CC BY 4.0), e compara as respostas com a API pública nos mesmos pontos e horas.
+# Não publica nada e não usa segredos. Rodada nova: `gh run rerun`.
+
+on:
+  push:
+    branches: [teste/clima-proprio]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: teste-clima-proprio
+
+jobs:
+  teste:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      IMAGEM: ghcr.io/open-meteo/open-meteo:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - run: node --test teste-clima-proprio/comparar.test.mjs
+
+      - name: Máquina
+        run: |
+          grep -m1 'model name' /proc/cpuinfo; grep -o -m1 avx2 /proc/cpuinfo | head -1; nproc; free -g | head -2; df -h / | tail -1
+
+      - name: Baixar a imagem e ligar o programa
+        run: |
+          date +%s > inicio
+          docker pull -q "$IMAGEM"
+          docker inspect --format '{{index .RepoDigests 0}} criada {{.Created}} {{json .Config.Labels}}' "$IMAGEM"
+          echo "imagem baixada em $(( $(date +%s) - $(cat inicio) )) s"
+          docker run -d --name om -e REMOTE_DATA_DIRECTORY=https://openmeteo.s3.amazonaws.com/data/ -e CACHE_SIZE=4GB -p 127.0.0.1:8080:8080 "$IMAGEM"
+          # Pronto = responde uma previsão de verdade, no ICON nativo (o "dwd_icon" antigo parou em 30/11 na Amazon).
+          for i in $(seq 1 60); do
+            if curl -sf --max-time 60 "http://127.0.0.1:8080/v1/forecast?latitude=-27.6&longitude=-48.4&hourly=temperature_2m&models=dwd_icon_global_native&forecast_days=1" -o sonda.json; then break; fi
+            sleep 2
+          done
+          cut -c1-600 sonda.json
+          echo; echo "programa pronto em $(( $(date +%s) - $(cat inicio) )) s"
+
+      - name: Consultar o programa próprio (cache vazio)
+        run: |
+          node teste-clima-proprio/coletar.mjs local saida
+          echo "TOTAL do lado próprio: $(( $(date +%s) - $(cat inicio) )) s" | tee saida/tempo-total.txt
+
+      - name: Consultar a API pública
+        run: node teste-clima-proprio/coletar.mjs publica saida
+
+      - name: Comparar
+        run: |
+          { cat saida/tempo-total.txt; echo; node teste-clima-proprio/comparar.mjs saida; } | tee saida/comparacao.md
+          cat saida/comparacao.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Registro do programa
+        if: always()
+        run: |
+          docker logs --tail 60 om; docker stats --no-stream om; df -h / | tail -1
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: teste-clima-proprio-${{ github.run_attempt }}
+          path: saida
+          retention-days: 30
