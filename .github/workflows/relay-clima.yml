@@ -1,0 +1,80 @@
+name: relay-clima
+
+# Previsão de tempo, mar e ar dos pontos que o PraiasHoje e o FloripaTrip usam,
+# publicada em api.floripatrip.com. O job liga o programa oficial do Open-Meteo,
+# sem modificação, que lê só o necessário dos dados abertos na Amazon. Detalhes,
+# licenças e instalação em clima/README.md.
+#
+# Quem dispara é o cron do cPanel (clima/php/clima-cron.php), a cada 3 horas, via
+# workflow_dispatch. Sem `schedule`, sem gatilho de PR/fork.
+#
+# Sem os secrets CLIMA_UPLOAD_*, monta os arquivos e para antes de publicar.
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-clima
+  cancel-in-progress: false
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Versão 1.9.0, a testada em 22/12/2026. Trocar a versão é decisão de quem lê o clima/README.md.
+      IMAGEM: ghcr.io/open-meteo/open-meteo@sha256:21cefce398ff1278df10818c66913846828c41b870bec068f132f9622e5263da
+      # Secret não entra em `if:`; o env do job, sim.
+      TEM_UPLOAD: ${{ secrets.CLIMA_UPLOAD_URL != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Testes
+        run: node --test clima/coletar.test.mjs
+
+      - name: Ligar o programa do Open-Meteo
+        run: |
+          docker pull -q "$IMAGEM"
+          docker run -d --name open-meteo -e REMOTE_DATA_DIRECTORY=https://openmeteo.s3.amazonaws.com/data/ -e CACHE_SIZE=4GB -p 127.0.0.1:8080:8080 "$IMAGEM"
+          curl -sf --retry 30 --retry-delay 2 --retry-all-errors --max-time 60 -o /dev/null "http://127.0.0.1:8080/v1/forecast?latitude=-27.6&longitude=-48.4&hourly=temperature_2m&forecast_days=1"
+
+      - name: Montar as previsões
+        run: node clima/coletar.mjs
+        env:
+          RELAY_OUT_DIR: ${{ github.workspace }}/relay-out
+
+      - name: Publicar em api.floripatrip.com
+        if: env.TEM_UPLOAD == 'true'
+        run: node clima/upload.mjs
+        env:
+          RELAY_OUT_DIR: ${{ github.workspace }}/relay-out
+          CLIMA_UPLOAD_URL: ${{ secrets.CLIMA_UPLOAD_URL }}
+          CLIMA_UPLOAD_SECRET: ${{ secrets.CLIMA_UPLOAD_SECRET }}
+          RELAY_SIGNING_SECRET: ${{ secrets.RELAY_SIGNING_SECRET }}
+
+      - name: Registro do programa (só em falha)
+        if: failure()
+        run: docker logs --tail 50 open-meteo
+
+      - name: Resumo
+        if: always()
+        run: |
+          {
+            echo "### relay-clima"
+            for api in forecast marine air-quality; do
+              f="relay-out/clima/$api.json"
+              if [ -f "$f" ]; then
+                node -e 'const r=require(process.argv[1]);console.log(`- ${r.api}: ${r.pontos.length} pontos, gerado em ${r.gerado_em}\n`+Object.entries(r.rodadas).map(([m,t])=>`  - ${m}: rodada ${t??"?"}`).join("\n"))' "$PWD/$f"
+              else
+                echo "- $api: não gerado"
+              fi
+            done
+            [ "$TEM_UPLOAD" = "true" ] || echo "Sem CLIMA_UPLOAD_URL: montado e não publicado."
+          } >> "$GITHUB_STEP_SUMMARY"
