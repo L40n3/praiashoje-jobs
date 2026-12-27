@@ -37,7 +37,7 @@ jobs:
   indice:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    steps:
+    steps: &passos
       - uses: actions/checkout@v4
         with:
           repository: L40n3/praias-hoje
@@ -119,3 +119,11 @@ jobs:
           else
             echo "- (destaques não foram gerados)" >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  # Parte das máquinas do GitHub não consegue conectar no INMET, e insistir na mesma não resolve.
+  outra-maquina:
+    needs: indice
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps: *passos
