@@ -24,6 +24,8 @@ export const APIS = {
   },
   marine: {
     pontos: REGIONAIS,
+    // O programa 1.10.1 procura a célula do mar 1/24° a nordeste do dado (open-meteo#2495). Tirar ao passar para a 1.10.2.
+    desvio: 1 / 24,
     hourly: ["swell_wave_height", "swell_wave_direction", "swell_wave_period", "sea_surface_temperature", "sea_level_height_msl"],
     resto: "&forecast_days=8",
     diasExigidos: 5,
@@ -79,7 +81,7 @@ async function main() {
   for (const [api, cfg] of Object.entries(APIS)) {
     const t0 = Date.now();
     const url =
-      `${PROGRAMA}/v1/${api}?latitude=${cfg.pontos.map((p) => p.lat)}&longitude=${cfg.pontos.map((p) => p.lng)}` +
+      `${PROGRAMA}/v1/${api}?latitude=${cfg.pontos.map((p) => p.lat + (cfg.desvio ?? 0))}&longitude=${cfg.pontos.map((p) => p.lng + (cfg.desvio ?? 0))}` +
       `&hourly=${cfg.hourly}${cfg.resto}&timezone=America%2FSao_Paulo`;
     const res = await fetch(url, { signal: AbortSignal.timeout(240_000) });
     if (!res.ok) throw new Error(`${api}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
